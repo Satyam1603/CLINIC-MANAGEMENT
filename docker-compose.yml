@@ -1,20 +1,9 @@
 services:
-  clinic-portal:
+  owner:
     build:
-      context: .
+      context: ./OWNER
       dockerfile: Dockerfile
-    container_name: thorat-clinic-portal
-    ports:
-      - "8080:80"
-    depends_on:
-      - owner-monitor
-    restart: unless-stopped
-
-  owner-monitor:
-    build:
-      context: ./owner-monitor-tool
-      dockerfile: Dockerfile
-    container_name: thorat-owner-monitor
+    container_name: clinic-owner-service
     ports:
       - "4100:4100"
     environment:
@@ -22,6 +11,28 @@ services:
       - HOST=0.0.0.0
     volumes:
       - owner_monitor_data:/app/data
+    restart: unless-stopped
+
+  doctor:
+    build:
+      context: ./DOCTOR
+      dockerfile: Dockerfile
+    container_name: clinic-doctor-service
+    ports:
+      - "5173:80"
+    depends_on:
+      - owner
+    restart: unless-stopped
+
+  patient:
+    build:
+      context: ./PATIENT
+      dockerfile: Dockerfile
+    container_name: clinic-patient-service
+    ports:
+      - "5175:80"
+    depends_on:
+      - owner
     restart: unless-stopped
 
 volumes:

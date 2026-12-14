@@ -18,6 +18,16 @@ spec:
                 name: clinic-portal
                 port:
                   number: 80
+    - host: patient.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: patient-portal
+                port:
+                  number: 80
     - host: owner.example.com
       http:
         paths:

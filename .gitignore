@@ -1,6 +1,4 @@
 # Dependencies
-
-# Dependencies
 node_modules/
 
 # Build output
@@ -26,5 +24,6 @@ build/
 .DS_Store
 Thumbs.db
 
-# Sensitive configuration
-owner-monitor-tool/owner-config.json
+# Sensitive configuration & runtime data
+OWNER/owner-config.json
+OWNER/data/

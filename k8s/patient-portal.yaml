@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: patient-portal
+  namespace: thorat-clinic
+  labels:
+    app: patient-portal
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: patient-portal
+  template:
+    metadata:
+      labels:
+        app: patient-portal
+    spec:
+      containers:
+        - name: patient-portal
+          image: clinic-patient-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: patient-portal
+  namespace: thorat-clinic
+spec:
+  selector:
+    app: patient-portal
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+  type: ClusterIP
