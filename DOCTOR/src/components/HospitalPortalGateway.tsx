@@ -1,12 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
   ArrowRight,
+  BadgeCheck,
   CheckCircle2,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
+  Phone,
   PlusCircle,
   ShieldCheck,
   Stethoscope,
@@ -17,10 +22,12 @@ import {
   buildPatientPortalUrl,
   getOwnerApiBaseUrl,
   loadHospitalRegistry,
+  normalizePhoneDigits,
   registerNewHospital,
   sanitizeSlug,
   saveClinicState,
   saveHospitalRegistry,
+  updateLocalHospitalPassword,
 } from '../utils/clinicStore';
 
 interface HospitalPortalGatewayProps {
@@ -39,7 +46,24 @@ export const HospitalPortalGateway: React.FC<HospitalPortalGatewayProps> = ({
   // Login Form
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginSuccess, setLoginSuccess] = useState('');
+
+  // Hospital Forgot Password Form
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'verify' | 'new_password'>('verify');
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetHospitalId, setResetHospitalId] = useState('');
+  const [resetClinicPhone, setResetClinicPhone] = useState('');
+  const [verifiedClinic, setVerifiedClinic] = useState<{ slug: string; clinicName: string } | null>(
+    null
+  );
+  const [newHospitalPassword, setNewHospitalPassword] = useState('');
+  const [confirmHospitalPassword, setConfirmHospitalPassword] = useState('');
+  const [showNewHospitalPassword, setShowNewHospitalPassword] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [isResettingHospital, setIsResettingHospital] = useState(false);
 
   // Registration Form
   const [clinicName, setClinicName] = useState('');
@@ -85,6 +109,7 @@ export const HospitalPortalGateway: React.FC<HospitalPortalGatewayProps> = ({
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    setLoginSuccess('');
     const idClean = identifier.trim().toLowerCase();
 
     // Try remote Owner server registry first if reachable, fallback to local
@@ -138,6 +163,142 @@ export const HospitalPortalGateway: React.FC<HospitalPortalGatewayProps> = ({
     }
 
     setLoginError('Invalid hospital login name/slug or password.');
+  };
+
+  const openHospitalForgot = () => {
+    setForgotMode(true);
+    setForgotStep('verify');
+    setResetIdentifier(identifier.trim());
+    setResetHospitalId('');
+    setResetClinicPhone('');
+    setVerifiedClinic(null);
+    setNewHospitalPassword('');
+    setConfirmHospitalPassword('');
+    setForgotError('');
+    setLoginError('');
+    setLoginSuccess('');
+  };
+
+  const handleVerifyHospitalReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+    const idClean = resetIdentifier.trim().toLowerCase();
+    const hospIdClean = resetHospitalId.trim().toUpperCase();
+    const phoneDigits = normalizePhoneDigits(resetClinicPhone);
+
+    if (!idClean || !hospIdClean || phoneDigits.length < 7) {
+      setForgotError('Enter your Hospital Login / Slug, Unique Hospital Token, and Clinic Phone.');
+      return;
+    }
+
+    try {
+      const res = await fetch(`${getOwnerApiBaseUrl()}/api/clinics/forgot-password/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: idClean,
+          hospitalId: hospIdClean,
+          clinicPhone: resetClinicPhone,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setVerifiedClinic({ slug: data.slug, clinicName: data.clinicName });
+        setForgotStep('new_password');
+        return;
+      }
+      if (res.status === 401 || res.status === 400) {
+        // Also check local registry in case the clinic was registered offline
+        const localMatch = loadHospitalRegistry().find(
+          (h) =>
+            (h.slug.toLowerCase() === idClean ||
+              h.loginUsername.toLowerCase() === idClean ||
+              h.clinicEmail.toLowerCase() === idClean) &&
+            h.hospitalId.trim().toUpperCase() === hospIdClean &&
+            normalizePhoneDigits(h.clinicPhone) === phoneDigits
+        );
+        if (localMatch) {
+          setVerifiedClinic({ slug: localMatch.slug, clinicName: localMatch.clinicName });
+          setForgotStep('new_password');
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        setForgotError(
+          data.error || 'Hospital login, Unique Hospital Token, or clinic phone did not match.'
+        );
+        return;
+      }
+    } catch {
+      // Offline fallback below
+    }
+
+    const localMatch = loadHospitalRegistry().find(
+      (h) =>
+        (h.slug.toLowerCase() === idClean ||
+          h.loginUsername.toLowerCase() === idClean ||
+          h.clinicEmail.toLowerCase() === idClean) &&
+        h.hospitalId.trim().toUpperCase() === hospIdClean &&
+        normalizePhoneDigits(h.clinicPhone) === phoneDigits
+    );
+    if (!localMatch) {
+      setForgotError('Hospital login, Unique Hospital Token, or clinic phone did not match.');
+      return;
+    }
+    setVerifiedClinic({ slug: localMatch.slug, clinicName: localMatch.clinicName });
+    setForgotStep('new_password');
+  };
+
+  const handleResetHospitalPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifiedClinic) return;
+    setForgotError('');
+
+    if (newHospitalPassword.length < 6) {
+      setForgotError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newHospitalPassword !== confirmHospitalPassword) {
+      setForgotError('New password and confirmation do not match.');
+      return;
+    }
+
+    setIsResettingHospital(true);
+    try {
+      try {
+        const res = await fetch(`${getOwnerApiBaseUrl()}/api/clinics/forgot-password/reset`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            identifier: resetIdentifier.trim(),
+            hospitalId: resetHospitalId.trim(),
+            clinicPhone: resetClinicPhone,
+            newPassword: newHospitalPassword,
+          }),
+        });
+        if (res.status === 401 || res.status === 400) {
+          const localExists = loadHospitalRegistry().some(
+            (h) => h.slug.toLowerCase() === verifiedClinic.slug.toLowerCase()
+          );
+          if (!localExists) {
+            const data = await res.json().catch(() => ({}));
+            setForgotError(data.error || 'Password reset failed.');
+            return;
+          }
+        }
+      } catch {
+        // Offline fallback below
+      }
+
+      updateLocalHospitalPassword(verifiedClinic.slug, newHospitalPassword);
+      setIdentifier(resetIdentifier.trim() || verifiedClinic.slug);
+      setPassword('');
+      setForgotMode(false);
+      setLoginSuccess(
+        `Hospital password updated for ${verifiedClinic.clinicName}. Sign in with your new password.`
+      );
+    } finally {
+      setIsResettingHospital(false);
+    }
   };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
@@ -343,67 +504,290 @@ export const HospitalPortalGateway: React.FC<HospitalPortalGatewayProps> = ({
             </div>
 
             {mode === 'login' ? (
-              <form onSubmit={handleLoginSubmit} className="space-y-4 p-6">
-                <div>
-                  <h2 className="text-base font-bold text-[#111C18]">
-                    Sign In to Open Your Hospital&apos;s Doctor Portal
-                  </h2>
-                  <p className="mt-0.5 text-xs text-[#55635D]">
-                    Enter your hospital credentials to open only your clinic&apos;s private workspace. Other hospitals&apos; details are never exposed.
-                  </p>
-                </div>
+              forgotMode ? (
+                forgotStep === 'verify' ? (
+                  <form onSubmit={handleVerifyHospitalReset} className="space-y-4 p-6">
+                    <div>
+                      <h2 className="text-base font-bold text-[#111C18]">
+                        Reset Hospital Portal Password
+                      </h2>
+                      <p className="mt-0.5 text-xs text-[#55635D]">
+                        Verify your hospital login, Unique Hospital Token, and registered clinic phone number.
+                      </p>
+                    </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
-                    Hospital Login Name / Clinic Slug / Email
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={identifier}
-                    onChange={(e) => {
-                      setIdentifier(e.target.value);
-                      setLoginError('');
-                    }}
-                    placeholder="Enter your hospital login or slug"
-                    className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
-                  />
-                </div>
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                        Hospital Login Name / Clinic Slug / Email
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={resetIdentifier}
+                        onChange={(e) => {
+                          setResetIdentifier(e.target.value);
+                          setForgotError('');
+                        }}
+                        placeholder="Enter your hospital login or slug"
+                        className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
+                      />
+                    </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
-                    Hospital Password
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                        Unique Hospital Token
+                      </label>
+                      <div className="relative">
+                        <BadgeCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                        <input
+                          type="text"
+                          required
+                          value={resetHospitalId}
+                          onChange={(e) => {
+                            setResetHospitalId(e.target.value);
+                            setForgotError('');
+                          }}
+                          placeholder="e.g. CLINIC-1234-HOSP"
+                          className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                        Registered Clinic Phone Number
+                      </label>
+                      <div className="relative">
+                        <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                        <input
+                          type="tel"
+                          required
+                          value={resetClinicPhone}
+                          onChange={(e) => {
+                            setResetClinicPhone(e.target.value);
+                            setForgotError('');
+                          }}
+                          placeholder="+91XXXXXXXXXX"
+                          className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 font-mono text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    {forgotError && (
+                      <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                        {forgotError}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648]"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      Verify Hospital Identity
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotMode(false);
+                        setForgotError('');
+                      }}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#D4DAD2] bg-white px-4 text-xs font-semibold text-[#55635D] hover:border-[#0F6E5C] hover:text-[#111C18]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Back to Hospital Login
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleResetHospitalPassword} className="space-y-4 p-6">
+                    <div>
+                      <h2 className="text-base font-bold text-[#111C18]">
+                        Set New Hospital Password
+                      </h2>
+                      {verifiedClinic && (
+                        <p className="mt-1 rounded-lg border border-[#BFE3CE] bg-[#EAF6EF] px-3 py-2 text-xs text-[#145C38]">
+                          Verified: <span className="font-semibold">{verifiedClinic.clinicName}</span> (
+                          <span className="font-mono">/{verifiedClinic.slug}</span>)
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                        New Hospital Password (min. 6 characters)
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                        <input
+                          type={showNewHospitalPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={newHospitalPassword}
+                          onChange={(e) => {
+                            setNewHospitalPassword(e.target.value);
+                            setForgotError('');
+                          }}
+                          placeholder="Enter new hospital password"
+                          className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-10 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowNewHospitalPassword((prev) => !prev)}
+                          aria-label={showNewHospitalPassword ? 'Hide new password' : 'Show new password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#55635D] hover:text-[#111C18]"
+                        >
+                          {showNewHospitalPassword ? (
+                            <EyeOff className="h-4 w-4" />
+                          ) : (
+                            <Eye className="h-4 w-4" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                        Confirm New Password
+                      </label>
+                      <div className="relative">
+                        <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                        <input
+                          type={showNewHospitalPassword ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          autoComplete="new-password"
+                          value={confirmHospitalPassword}
+                          onChange={(e) => {
+                            setConfirmHospitalPassword(e.target.value);
+                            setForgotError('');
+                          }}
+                          placeholder="Re-enter new hospital password"
+                          className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    {forgotError && (
+                      <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                        {forgotError}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={isResettingHospital}
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648] disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      {isResettingHospital ? 'Updating Password...' : 'Save New Hospital Password'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotMode(false);
+                        setForgotError('');
+                      }}
+                      className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#D4DAD2] bg-white px-4 text-xs font-semibold text-[#55635D] hover:border-[#0F6E5C] hover:text-[#111C18]"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      Cancel &amp; Return to Login
+                    </button>
+                  </form>
+                )
+              ) : (
+                <form onSubmit={handleLoginSubmit} className="space-y-4 p-6">
+                  <div>
+                    <h2 className="text-base font-bold text-[#111C18]">
+                      Sign In to Open Your Hospital&apos;s Doctor Portal
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#55635D]">
+                      Enter your hospital credentials to open only your clinic&apos;s private workspace. Other hospitals&apos; details are never exposed.
+                    </p>
+                  </div>
+
+                  {loginSuccess && (
+                    <div className="flex items-start gap-2 rounded-lg border border-[#BFE3CE] bg-[#EAF6EF] px-3 py-2.5 text-xs font-medium text-[#145C38]">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#1B7A4B]" />
+                      <span>{loginSuccess}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                      Hospital Login Name / Clinic Slug / Email
+                    </label>
                     <input
-                      type="password"
+                      type="text"
                       required
-                      value={password}
+                      value={identifier}
                       onChange={(e) => {
-                        setPassword(e.target.value);
+                        setIdentifier(e.target.value);
                         setLoginError('');
                       }}
-                      placeholder="Enter hospital password"
-                      className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 text-sm"
+                      placeholder="Enter your hospital login or slug"
+                      className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
                     />
                   </div>
-                </div>
 
-                {loginError && (
-                  <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
-                    {loginError}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-[#111C18]">
+                        Hospital Password
+                      </label>
+                      <button
+                        type="button"
+                        onClick={openHospitalForgot}
+                        className="text-xs font-semibold text-[#0F6E5C] hover:underline"
+                      >
+                        Forgot password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                      <input
+                        type={showLoginPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          setLoginError('');
+                        }}
+                        placeholder="Enter hospital password"
+                        className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-10 text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPassword((prev) => !prev)}
+                        aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#55635D] hover:text-[#111C18]"
+                      >
+                        {showLoginPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                )}
 
-                <button
-                  type="submit"
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648]"
-                >
-                  Open Hospital Doctor Portal
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </form>
+                  {loginError && (
+                    <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                      {loginError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648]"
+                  >
+                    Open Hospital Doctor Portal
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </form>
+              )
             ) : (
               <form onSubmit={handleRegisterSubmit} className="space-y-4 p-6">
                 <div>

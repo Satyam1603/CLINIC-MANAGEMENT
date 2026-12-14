@@ -279,6 +279,15 @@ export function App() {
     }));
   };
 
+  const handleResetDoctorPassword = (doctorId: string, newPassword: string) => {
+    updateState((prev) => ({
+      ...prev,
+      doctors: prev.doctors.map((d) =>
+        d.id === doctorId ? { ...d, loginPassword: newPassword } : d
+      ),
+    }));
+  };
+
   const handleUpdateAppointment = (updated: PatientRecord) => {
     updateState((prev) => ({
       ...prev,
@@ -367,8 +376,12 @@ export function App() {
         ) : (
           <DoctorLogin
             clinicName={state.settings.clinicName}
+            clinicSlug={state.settings.clinicSlug}
+            hospitalId={state.settings.hospitalId}
+            ownerToolSyncUrl={state.settings.ownerToolSyncUrl}
             doctors={state.doctors}
             onLoginSuccess={(docId) => setLoggedInDoctorId(docId)}
+            onResetDoctorPassword={handleResetDoctorPassword}
           />
         )}
       </main>

@@ -244,6 +244,59 @@ function sanitizeAppointmentForPublic(apt, callerDigits) {
 }
 
 const activeTokens = new Map();
+const ownerResetTokens = new Map();
+
+function writeConfig(nextConfig) {
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(nextConfig, null, 2), 'utf8');
+}
+
+function getKnownHospitalIds(store) {
+  const ids = new Set();
+  for (const h of store.linkedHospitals || []) {
+    if (h?.hospitalId) ids.add(String(h.hospitalId).trim().toUpperCase());
+  }
+  for (const key of Object.keys(store.snapshots || {})) {
+    if (key) ids.add(String(key).trim().toUpperCase());
+  }
+  for (const clinic of Object.values(store.registeredClinics || {})) {
+    const hid = clinic?.summary?.hospitalId || clinic?.state?.settings?.hospitalId;
+    if (hid) ids.add(String(hid).trim().toUpperCase());
+  }
+  return ids;
+}
+
+function verifyOwnerRecovery(liveCfg, store, username, verificationKey) {
+  const cleanUser = String(username || '').trim();
+  const cleanKey = String(verificationKey || '').trim();
+  if (!cleanUser || !cleanKey || cleanUser !== liveCfg.ownerUsername) {
+    return false;
+  }
+  if (liveCfg.recoveryKey && cleanKey === String(liveCfg.recoveryKey).trim()) {
+    return true;
+  }
+  return getKnownHospitalIds(store).has(cleanKey.toUpperCase());
+}
+
+function findMatchingClinicForReset(store, identifier, hospitalId, clinicPhone) {
+  const cleanId = String(identifier || '').trim().toLowerCase();
+  const cleanHospId = String(hospitalId || '').trim().toUpperCase();
+  const phoneDigits = normalizePhoneDigits(clinicPhone || '');
+  if (!cleanId || !cleanHospId || phoneDigits.length < 7) return null;
+
+  return (
+    Object.values(store.registeredClinics || {}).find((entry) => {
+      const s = entry?.summary;
+      if (!s) return false;
+      const matchesIdentifier =
+        s.slug?.toLowerCase() === cleanId ||
+        s.loginUsername?.toLowerCase() === cleanId ||
+        s.clinicEmail?.toLowerCase() === cleanId;
+      const matchesHospitalId = String(s.hospitalId || '').trim().toUpperCase() === cleanHospId;
+      const matchesPhone = normalizePhoneDigits(s.clinicPhone || '') === phoneDigits;
+      return matchesIdentifier && matchesHospitalId && matchesPhone;
+    }) || null
+  );
+}
 
 function createSessionToken(username) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -379,6 +432,139 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, summary: matched.summary, state: matched.state });
     } catch {
       return sendJson(res, 400, { error: 'Invalid login payload' });
+    }
+  }
+
+  // Hospital portal forgot-password identity verification
+  if (pathname === '/api/clinics/forgot-password/verify' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const store = readStore();
+      const matched = findMatchingClinicForReset(
+        store,
+        body.identifier,
+        body.hospitalId,
+        body.clinicPhone
+      );
+      if (!matched) {
+        return sendJson(res, 401, {
+          error: 'Hospital login, Unique Hospital Token, or registered clinic phone did not match.',
+        });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        slug: matched.summary.slug,
+        clinicName: matched.summary.clinicName,
+        hospitalId: matched.summary.hospitalId,
+      });
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid verification payload' });
+    }
+  }
+
+  // Hospital portal forgot-password reset
+  if (pathname === '/api/clinics/forgot-password/reset' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const newPassword = String(body.newPassword || '');
+      if (newPassword.length < 6) {
+        return sendJson(res, 400, { error: 'New password must be at least 6 characters.' });
+      }
+      const store = readStore();
+      const matched = findMatchingClinicForReset(
+        store,
+        body.identifier,
+        body.hospitalId,
+        body.clinicPhone
+      );
+      if (!matched) {
+        return sendJson(res, 401, {
+          error: 'Hospital verification failed. Please re-verify your details.',
+        });
+      }
+      matched.summary.loginPassword = newPassword;
+      if (matched.state?.settings) {
+        matched.state.settings.loginPassword = newPassword;
+      }
+      writeStore(store);
+      return sendJson(res, 200, {
+        ok: true,
+        slug: matched.summary.slug,
+        clinicName: matched.summary.clinicName,
+      });
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid reset payload' });
+    }
+  }
+
+  // Individual Doctor forgot-password reset
+  const docResetMatch = pathname.match(/^\/api\/clinics\/([^/]+)\/doctors\/reset-password$/);
+  if (docResetMatch && req.method === 'POST') {
+    try {
+      const slug = decodeURIComponent(docResetMatch[1]).toLowerCase();
+      const body = await readJsonBody(req);
+      const loginId = String(body.loginId || '').trim().toLowerCase();
+      const phoneDigits = normalizePhoneDigits(body.whatsappNumber || '');
+      const verificationCode = String(body.verificationCode || '').trim().toUpperCase();
+      const newPassword = String(body.newPassword || '');
+
+      if (!loginId || phoneDigits.length < 7 || !verificationCode) {
+        return sendJson(res, 400, {
+          error: 'Doctor Login ID, registered mobile number, and verification code are required.',
+        });
+      }
+      if (newPassword.length < 6) {
+        return sendJson(res, 400, { error: 'New password must be at least 6 characters.' });
+      }
+
+      const store = readStore();
+      const entry = store.registeredClinics[slug];
+      if (!entry || !Array.isArray(entry.state?.doctors)) {
+        return sendJson(res, 404, { error: 'Clinic not found.' });
+      }
+
+      const clinicHospitalId = String(
+        entry.summary?.hospitalId || entry.state?.settings?.hospitalId || ''
+      )
+        .trim()
+        .toUpperCase();
+
+      const docIndex = entry.state.doctors.findIndex((doc) => {
+        const matchesId = String(doc.loginId || '').trim().toLowerCase() === loginId;
+        const matchesPhone = normalizePhoneDigits(doc.whatsappNumber || '') === phoneDigits;
+        const docRegNo = String(doc.regNo || '').trim().toUpperCase();
+        const matchesVerification =
+          (docRegNo && verificationCode === docRegNo) ||
+          (clinicHospitalId && verificationCode === clinicHospitalId);
+        return matchesId && matchesPhone && matchesVerification;
+      });
+
+      if (docIndex < 0) {
+        return sendJson(res, 401, {
+          error: 'Doctor Login ID, registered mobile number, or Reg. No. / Hospital Token did not match.',
+        });
+      }
+
+      const updatedDoc = {
+        ...entry.state.doctors[docIndex],
+        loginPassword: newPassword,
+      };
+      entry.state.doctors[docIndex] = updatedDoc;
+
+      if (clinicHospitalId && store.snapshots[clinicHospitalId]) {
+        store.snapshots[clinicHospitalId].doctors = entry.state.doctors;
+        store.snapshots[clinicHospitalId].syncedAt = new Date().toISOString();
+      }
+      writeStore(store);
+
+      return sendJson(res, 200, {
+        ok: true,
+        doctorId: updatedDoc.id,
+        doctorName: updatedDoc.name,
+        loginId: updatedDoc.loginId,
+      });
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid doctor password reset payload' });
     }
   }
 
@@ -660,6 +846,86 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, token, username });
     } catch {
       return sendJson(res, 400, { error: 'Invalid request' });
+    }
+  }
+
+  // Owner forgot-password step 1: verify identity and issue short-lived resetToken
+  if (pathname === '/api/owner/forgot-password/verify' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const liveCfg = readConfig();
+      const store = readStore();
+      const username = String(body.username || '').trim();
+      const verificationKey = String(body.verificationKey || '').trim();
+
+      if (!verifyOwnerRecovery(liveCfg, store, username, verificationKey)) {
+        return sendJson(res, 401, {
+          error: 'Owner login name, Recovery Key, or Linked Hospital Token did not match.',
+        });
+      }
+
+      // Prune expired tokens before issuing a new one
+      const now = Date.now();
+      for (const [key, val] of ownerResetTokens.entries()) {
+        if (val.expiresAt <= now) ownerResetTokens.delete(key);
+      }
+
+      const resetToken = crypto.randomBytes(24).toString('hex');
+      ownerResetTokens.set(resetToken, { username, expiresAt: now + 10 * 60 * 1000 });
+      return sendJson(res, 200, { ok: true, resetToken, username });
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid verification request' });
+    }
+  }
+
+  // Owner forgot-password step 2: validate resetToken and update ownerPassword
+  if (pathname === '/api/owner/forgot-password/reset' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const username = String(body.username || '').trim();
+      const resetToken = String(body.resetToken || '').trim();
+      const newPassword = String(body.newPassword || '');
+      const newRecoveryKey =
+        typeof body.newRecoveryKey === 'string' ? body.newRecoveryKey.trim() : '';
+
+      if (!resetToken || !username) {
+        return sendJson(res, 400, { error: 'Reset token and username are required.' });
+      }
+      if (newPassword.length < 6) {
+        return sendJson(res, 400, { error: 'New password must be at least 6 characters.' });
+      }
+
+      const record = ownerResetTokens.get(resetToken);
+      if (!record || record.expiresAt <= Date.now() || record.username !== username) {
+        ownerResetTokens.delete(resetToken);
+        return sendJson(res, 401, {
+          error: 'Reset session expired or invalid. Please verify your identity again.',
+        });
+      }
+
+      const liveCfg = readConfig();
+      if (username !== liveCfg.ownerUsername) {
+        return sendJson(res, 401, { error: 'Invalid owner username.' });
+      }
+
+      const updatedCfg = {
+        ...liveCfg,
+        ownerPassword: newPassword,
+        ...(newRecoveryKey ? { recoveryKey: newRecoveryKey } : {}),
+      };
+      writeConfig(updatedCfg);
+      ownerResetTokens.delete(resetToken);
+
+      // Invalidate existing active owner sessions on password reset
+      for (const [tok, session] of activeTokens.entries()) {
+        if (session.username === username) {
+          activeTokens.delete(tok);
+        }
+      }
+
+      return sendJson(res, 200, { ok: true, username });
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid password reset request' });
     }
   }
 

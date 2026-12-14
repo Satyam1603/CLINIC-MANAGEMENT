@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  ArrowLeft,
+  BadgeCheck,
   BedDouble,
   Building2,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
   Lock,
   LogOut,
   Plus,
@@ -83,7 +89,22 @@ export function App() {
   const [ownerUsername, setOwnerUsername] = useState<string>('');
   const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginSuccess, setLoginSuccess] = useState('');
+
+  // Forgot password state
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotStep, setForgotStep] = useState<'verify' | 'new_password'>('verify');
+  const [resetUsername, setResetUsername] = useState('');
+  const [verificationKey, setVerificationKey] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [newOwnerPassword, setNewOwnerPassword] = useState('');
+  const [confirmOwnerPassword, setConfirmOwnerPassword] = useState('');
+  const [newRecoveryKey, setNewRecoveryKey] = useState('');
+  const [showNewOwnerPassword, setShowNewOwnerPassword] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [isResettingOwner, setIsResettingOwner] = useState(false);
 
   const [hospitals, setHospitals] = useState<LinkedHospital[]>([]);
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('');
@@ -137,6 +158,7 @@ export function App() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    setLoginSuccess('');
     try {
       const res = await fetch('/api/login', {
         method: 'POST',
@@ -154,6 +176,89 @@ export function App() {
       setLoginPassword('');
     } catch {
       setLoginError('Cannot reach Owner Monitor server.');
+    }
+  };
+
+  const openForgotPassword = () => {
+    setForgotMode(true);
+    setForgotStep('verify');
+    setResetUsername(loginUsername.trim());
+    setVerificationKey('');
+    setResetToken('');
+    setNewOwnerPassword('');
+    setConfirmOwnerPassword('');
+    setNewRecoveryKey('');
+    setForgotError('');
+    setLoginError('');
+    setLoginSuccess('');
+  };
+
+  const handleVerifyOwnerReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+    setIsResettingOwner(true);
+    try {
+      const res = await fetch('/api/owner/forgot-password/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: resetUsername.trim(),
+          verificationKey: verificationKey.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setForgotError(
+          data.error || 'Owner login name, Recovery Key, or Linked Hospital Token did not match.'
+        );
+        return;
+      }
+      setResetToken(data.resetToken);
+      setForgotStep('new_password');
+    } catch {
+      setForgotError('Cannot reach Owner Monitor server.');
+    } finally {
+      setIsResettingOwner(false);
+    }
+  };
+
+  const handleResetOwnerPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+    if (newOwnerPassword.length < 6) {
+      setForgotError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newOwnerPassword !== confirmOwnerPassword) {
+      setForgotError('New password and confirmation do not match.');
+      return;
+    }
+
+    setIsResettingOwner(true);
+    try {
+      const res = await fetch('/api/owner/forgot-password/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: resetUsername.trim(),
+          resetToken,
+          newPassword: newOwnerPassword,
+          newRecoveryKey: newRecoveryKey.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setForgotError(data.error || 'Could not reset owner password.');
+        return;
+      }
+      setLoginUsername(resetUsername.trim());
+      setLoginPassword('');
+      setForgotMode(false);
+      setLoginSuccess('Owner password updated successfully. Sign in with your new password.');
+    } catch {
+      setForgotError('Cannot reach Owner Monitor server.');
+    } finally {
+      setIsResettingOwner(false);
     }
   };
 
@@ -236,57 +341,273 @@ export function App() {
               <Lock className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-lg font-bold text-[#111C18]">Owner Hospital Monitor</h1>
+              <h1 className="text-lg font-bold text-[#111C18]">
+                {forgotMode ? 'Reset Owner Password' : 'Owner Hospital Monitor'}
+              </h1>
               <p className="text-xs text-[#55635D]">
-                Private multi-hospital command hub · Authorized owner login only
+                {forgotMode
+                  ? 'Verify your owner account to set a new password'
+                  : 'Private multi-hospital command hub · Authorized owner login only'}
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
-                Owner Login Name
-              </label>
-              <input
-                type="text"
-                required
-                autoComplete="username"
-                value={loginUsername}
-                onChange={(e) => setLoginUsername(e.target.value)}
-                placeholder="Enter owner username"
-                className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
-                Owner Password
-              </label>
-              <input
-                type="password"
-                required
-                autoComplete="current-password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Enter owner password"
-                className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
-              />
-            </div>
+          {forgotMode ? (
+            forgotStep === 'verify' ? (
+              <form onSubmit={handleVerifyOwnerReset} className="space-y-4">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                    Owner Login Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    value={resetUsername}
+                    onChange={(e) => {
+                      setResetUsername(e.target.value);
+                      setForgotError('');
+                    }}
+                    placeholder="Enter owner username"
+                    className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
+                  />
+                </div>
 
-            {loginError && (
-              <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
-                {loginError}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                    Owner Recovery Key or Linked Hospital Token
+                  </label>
+                  <div className="relative">
+                    <BadgeCheck className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                    <input
+                      type="text"
+                      required
+                      value={verificationKey}
+                      onChange={(e) => {
+                        setVerificationKey(e.target.value);
+                        setForgotError('');
+                      }}
+                      placeholder="e.g. CLINIC-1234-HOSP or Recovery Key"
+                      className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 font-mono text-sm"
+                    />
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#55635D]">
+                    Enter your Owner Recovery Key or any Unique Hospital Token linked to this hub.
+                  </p>
+                </div>
+
+                {forgotError && (
+                  <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                    {forgotError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isResettingOwner}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648] disabled:opacity-60"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {isResettingOwner ? 'Verifying...' : 'Verify Owner Identity'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setForgotError('');
+                  }}
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#D4DAD2] bg-white px-4 text-xs font-semibold text-[#55635D] hover:border-[#0F6E5C] hover:text-[#111C18]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to Owner Sign-In
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleResetOwnerPassword} className="space-y-4">
+                <div className="rounded-xl border border-[#BFE3CE] bg-[#EAF6EF] px-3.5 py-2.5 text-xs text-[#145C38]">
+                  Verified Owner: <span className="font-mono font-semibold">{resetUsername}</span>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                    New Owner Password (min. 6 characters)
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                    <input
+                      type={showNewOwnerPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={newOwnerPassword}
+                      onChange={(e) => {
+                        setNewOwnerPassword(e.target.value);
+                        setForgotError('');
+                      }}
+                      placeholder="Enter new owner password"
+                      className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-10 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewOwnerPassword((prev) => !prev)}
+                      aria-label={showNewOwnerPassword ? 'Hide new password' : 'Show new password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#55635D] hover:text-[#111C18]"
+                    >
+                      {showNewOwnerPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                    Confirm New Password
+                  </label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#55635D]" />
+                    <input
+                      type={showNewOwnerPassword ? 'text' : 'password'}
+                      required
+                      minLength={6}
+                      autoComplete="new-password"
+                      value={confirmOwnerPassword}
+                      onChange={(e) => {
+                        setConfirmOwnerPassword(e.target.value);
+                        setForgotError('');
+                      }}
+                      placeholder="Re-enter new owner password"
+                      className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-9 pr-3 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                    Set / Update Owner Recovery Key (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={newRecoveryKey}
+                    onChange={(e) => setNewRecoveryKey(e.target.value)}
+                    placeholder="Optional dedicated recovery passphrase"
+                    className="min-h-[42px] w-full rounded-lg border border-[#D4DAD2] px-3 font-mono text-xs"
+                  />
+                </div>
+
+                {forgotError && (
+                  <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                    {forgotError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={isResettingOwner}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648] disabled:opacity-60"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {isResettingOwner ? 'Updating Password...' : 'Save New Owner Password'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMode(false);
+                    setForgotError('');
+                  }}
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-lg border border-[#D4DAD2] bg-white px-4 text-xs font-semibold text-[#55635D] hover:border-[#0F6E5C] hover:text-[#111C18]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Cancel &amp; Return to Sign-In
+                </button>
+              </form>
+            )
+          ) : (
+            <form onSubmit={handleLogin} className="space-y-4">
+              {loginSuccess && (
+                <div className="flex items-start gap-2 rounded-lg border border-[#BFE3CE] bg-[#EAF6EF] px-3 py-2.5 text-xs font-medium text-[#145C38]">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#1B7A4B]" />
+                  <span>{loginSuccess}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[#111C18]">
+                  Owner Login Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoComplete="username"
+                  value={loginUsername}
+                  onChange={(e) => {
+                    setLoginUsername(e.target.value);
+                    setLoginError('');
+                  }}
+                  placeholder="Enter owner username"
+                  className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] px-3 text-sm"
+                />
               </div>
-            )}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label className="block text-xs font-semibold text-[#111C18]">
+                    Owner Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={openForgotPassword}
+                    className="text-xs font-semibold text-[#0F6E5C] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    type={showLoginPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => {
+                      setLoginPassword(e.target.value);
+                      setLoginError('');
+                    }}
+                    placeholder="Enter owner password"
+                    className="min-h-[44px] w-full rounded-lg border border-[#D4DAD2] pl-3 pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[#55635D] hover:text-[#111C18]"
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
 
-            <button
-              type="submit"
-              className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648]"
-            >
-              <ShieldCheck className="h-4 w-4" />
-              Sign In to Owner Dashboard
-            </button>
-          </form>
+              {loginError && (
+                <div className="rounded-lg border border-[#F2C7C2] bg-[#FCEEEC] px-3 py-2 text-xs font-medium text-[#8F281F]">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#0F6E5C] px-4 text-sm font-semibold text-white hover:bg-[#0B5648]"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Sign In to Owner Dashboard
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );

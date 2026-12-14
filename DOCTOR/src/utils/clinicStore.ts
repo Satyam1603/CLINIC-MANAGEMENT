@@ -34,6 +34,37 @@ export function sanitizeSlug(input: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+export function normalizePhoneDigits(phone: string): string {
+  return String(phone || '').replace(/[^\d]/g, '').slice(-10);
+}
+
+export function updateLocalHospitalPassword(slug: string, newPassword: string): void {
+  const cleanSlug = sanitizeSlug(slug);
+  if (!cleanSlug) return;
+
+  const reg = loadHospitalRegistry();
+  const idx = reg.findIndex((h) => h.slug.toLowerCase() === cleanSlug);
+  if (idx >= 0) {
+    reg[idx] = { ...reg[idx], loginPassword: newPassword };
+    saveHospitalRegistry(reg);
+  }
+
+  const localState = loadClinicState(cleanSlug);
+  if (localState) {
+    saveClinicState(
+      {
+        ...localState,
+        settings: {
+          ...localState.settings,
+          loginPassword: newPassword,
+        },
+      },
+      true,
+      cleanSlug
+    );
+  }
+}
+
 export function getClinicSlugFromUrl(): string | null {
   const params = new URLSearchParams(window.location.search);
   const querySlug = params.get('clinic');
