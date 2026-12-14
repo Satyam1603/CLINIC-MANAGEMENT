@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #F7F8F6;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #F1F3EF;
+  --color-ink: #111C18;
+  --color-ink-muted: #55635D;
+  --color-border: #E2E6E1;
+  --color-teal: #0F6E5C;
+  --color-teal-hover: #0B5648;
+  --color-teal-soft: #E8F3F0;
+  --color-amber: #C86D2D;
+  --color-amber-soft: #FDF3EB;
+  --color-crimson: #B9382C;
+  --color-crimson-soft: #FCEEEC;
+  --color-emerald: #1B7A4B;
+  --color-emerald-soft: #EAF6EF;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+  }
+
+  button, a, input, select, textarea {
+    outline-color: var(--color-teal);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle clinical hairline scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD2CC;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9FA9A1;
+}

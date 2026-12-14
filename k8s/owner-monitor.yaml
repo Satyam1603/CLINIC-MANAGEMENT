@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: owner-monitor-pvc
+  namespace: thorat-clinic
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: owner-monitor-config
+  namespace: thorat-clinic
+type: Opaque
+stringData:
+  owner-config.json: |
+    {
+      "ownerUsername": "thorat_owner",
+      "ownerPassword": "ChangeMeStrongPassword@2026",
+      "port": 4100
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: owner-monitor
+  namespace: thorat-clinic
+  labels:
+    app: owner-monitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: owner-monitor
+  template:
+    metadata:
+      labels:
+        app: owner-monitor
+    spec:
+      containers:
+        - name: owner-monitor
+          image: thorat-owner-monitor:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 4100
+          env:
+            - name: PORT
+              value: "4100"
+            - name: HOST
+              value: "0.0.0.0"
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 4100
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 4100
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          volumeMounts:
+            - name: owner-data
+              mountPath: /app/data
+            - name: owner-config
+              mountPath: /app/owner-config.json
+              subPath: owner-config.json
+              readOnly: true
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+      volumes:
+        - name: owner-data
+          persistentVolumeClaim:
+            claimName: owner-monitor-pvc
+        - name: owner-config
+          secret:
+            secretName: owner-monitor-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: owner-monitor
+  namespace: thorat-clinic
+spec:
+  selector:
+    app: owner-monitor
+  ports:
+    - name: http
+      port: 4100
+      targetPort: 4100
+  type: ClusterIP
